@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-backend-config
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+data:
+  FLASK_APP: {{ .Values.backend.env.FLASK_APP | quote }}
+  FLASK_DB_TYPE: {{ .Values.backend.env.FLASK_DB_TYPE | quote }}
+  FLASK_DB_HOST: {{ printf "%s-postgres" .Release.Name | quote }}
+  FLASK_DB_PORT: {{ .Values.backend.env.FLASK_DB_PORT | quote }}
+  FLASK_DB_NAME: {{ .Values.postgres.database | quote }}

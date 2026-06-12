@@ -1,0 +1,33 @@
+{{- if .Values.hpa.enabled }}
+# =============================================================
+# HPA — Horizontal Pod Autoscaler para o backend Flask
+#
+# O HPA monitora o uso de CPU dos pods de backend e escala
+# automaticamente entre minReplicas e maxReplicas conforme
+# a utilização ultrapassa targetCPUUtilizationPercentage.
+#
+# Pré-requisito: metrics-server deve estar instalado no cluster.
+# No k3d/k3s ele já vem habilitado por padrão.
+# =============================================================
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ .Release.Name }}-backend-hpa
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/component: backend
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name }}-backend
+  minReplicas: {{ .Values.hpa.minReplicas }}
+  maxReplicas: {{ .Values.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hpa.targetCPUUtilizationPercentage }}
+{{- end }}

@@ -1,0 +1,26 @@
+======================================================
+  guess-game instalado com sucesso!
+======================================================
+
+▶ ACESSO AO JOGO:
+
+  Via NodePort (k3d com port mapping):
+    http://localhost:{{ .Values.frontend.service.nodePort }}
+
+  Via port-forward (alternativa):
+    kubectl port-forward svc/{{ .Release.Name }}-frontend 8080:80
+    http://localhost:8080
+
+▶ VERIFICAR STATUS:
+    kubectl get pods
+    kubectl get svc
+    kubectl get hpa
+
+▶ LOGS DO BACKEND:
+    kubectl logs -l app={{ .Release.Name }}-backend -f
+
+▶ HPA (AutoScale):
+  min={{ .Values.hpa.minReplicas }} / max={{ .Values.hpa.maxReplicas }} réplicas
+  Dispara quando CPU > {{ .Values.hpa.targetCPUUtilizationPercentage }}%
+  Para monitorar: kubectl get hpa -w
+======================================================

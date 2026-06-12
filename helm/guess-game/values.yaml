@@ -1,0 +1,84 @@
+# =============================================================
+# values.yaml — Parâmetros configuráveis do Helm Chart
+# Para atualizar uma versão, basta trocar a tag da imagem aqui.
+# =============================================================
+
+# -------------------------------------------------------
+# Imagens Docker (hospedadas no Docker Hub)
+# Troque a tag para atualizar a versão de qualquer componente
+# -------------------------------------------------------
+backend:
+  image:
+    repository: SEU_USUARIO_DOCKERHUB/guess-game-backend
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  replicaCount: 2
+  port: 5000
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "256Mi"
+  # Variáveis de ambiente do Flask
+  env:
+    FLASK_APP: run.py
+    FLASK_DB_TYPE: postgres
+    FLASK_DB_PORT: "5432"
+
+frontend:
+  image:
+    repository: SEU_USUARIO_DOCKERHUB/guess-game-frontend
+    tag: "1.0.0"
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  port: 80
+  # NodePort para acesso direto sem ingress-controller
+  service:
+    type: NodePort
+    nodePort: 30080
+  resources:
+    requests:
+      cpu: "50m"
+      memory: "64Mi"
+    limits:
+      cpu: "200m"
+      memory: "128Mi"
+
+# -------------------------------------------------------
+# PostgreSQL
+# -------------------------------------------------------
+postgres:
+  image:
+    repository: postgres
+    tag: "16-alpine"
+    pullPolicy: IfNotPresent
+  port: 5432
+  database: postgres
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "128Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+  storage:
+    size: 1Gi
+    storageClassName: local-path   # padrão do k3d/k3s
+
+# -------------------------------------------------------
+# Credenciais do banco (armazenadas em Secret)
+# -------------------------------------------------------
+secrets:
+  dbUser: postgres
+  dbPassword: secretpass
+
+# -------------------------------------------------------
+# HPA — Horizontal Pod Autoscaler para o backend
+# -------------------------------------------------------
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 5
+  targetCPUUtilizationPercentage: 70

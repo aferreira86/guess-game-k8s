@@ -1,0 +1,13 @@
+apiVersion: v2
+name: guess-game
+description: Helm Chart para o jogo de adivinhação (Flask + PostgreSQL + NGINX/React) com HPA no backend
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+keywords:
+  - flask
+  - react
+  - postgres
+  - kubernetes
+maintainers:
+  - name: Anderson

@@ -1,0 +1,8 @@
+$Recycle.Bin
+System Volume Information
+node_modules
+frontend/node_modules
+frontend/build
+.git
+*.pyc
+__pycache__

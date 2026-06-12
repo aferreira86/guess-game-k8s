@@ -1,157 +1,268 @@
-Aqui está um exemplo de um arquivo `README.md` para o seu jogo:
+# Guess Game — Kubernetes com Helm Chart
+
+Implementação do [guess_game](https://github.com/fams/guess_game) em Kubernetes usando **k3d**, com **Helm Chart**, **NodePort** para acesso ao frontend e **HPA** (Horizontal Pod Autoscaler) no backend.
 
 ---
 
-# Jogo de Adivinhação com Flask
+## Arquitetura
 
-Este é um simples jogo de adivinhação desenvolvido utilizando o framework Flask. O jogador deve adivinhar uma senha criada aleatoriamente, e o sistema fornecerá feedback sobre o número de letras corretas e suas respectivas posições.
+```
+  Usuário
+    │
+    ▼
+ NodePort :30080
+    │
+    ▼
+┌─────────────────────────────────────────────┐
+│           Namespace: default                │
+│                                             │
+│  ┌──────────────────────────────────────┐   │
+│  │  Pod: frontend (NGINX + React)       │   │
+│  │  Service: NodePort 30080 → 80        │   │
+│  └──────────────┬───────────────────────┘   │
+│                 │ /api/* → proxy             │
+│                 ▼                            │
+│  ┌──────────────────────────────────────┐   │
+│  │  Deployment: backend (Flask)         │   │
+│  │  Pods: 2–5 réplicas (via HPA)        │   │
+│  │  Service: ClusterIP :5000            │   │
+│  └──────────────┬───────────────────────┘   │
+│                 │                            │
+│                 ▼                            │
+│  ┌──────────────────────────────────────┐   │
+│  │  Deployment: postgres                │   │
+│  │  Service: ClusterIP :5432            │   │
+│  │  PVC: 1Gi (local-path)               │   │
+│  └──────────────────────────────────────┘   │
+│                                             │
+│  HPA: backend 2–5 réplicas (CPU > 70%)      │
+└─────────────────────────────────────────────┘
+```
 
-## Funcionalidades
+---
 
-- Criação de um novo jogo com uma senha fornecida pelo usuário.
-- Adivinhe a senha e receba feedback se as letras estão corretas e/ou em posições corretas.
-- As senhas são armazenadas  utilizando base64.
-- As adivinhações incorretas retornam uma mensagem com dicas.
-  
-## Requisitos
+## Componentes Instalados
 
-- Python 3.8+ - 3.12
-- Flask
-- Um banco de dados local (ou um mecanismo de armazenamento configurado em `current_app.db`)
-- node 18.17.0
+| Componente | Tipo K8s | Descrição |
+|---|---|---|
+| `guess-game-postgres` | Deployment + Service (ClusterIP) | Banco de dados PostgreSQL 16. Um único pod com volume persistente. |
+| `guess-game-postgres-pvc` | PersistentVolumeClaim | Volume de 1Gi para persistência dos dados do banco. Usa `local-path` (padrão k3d). |
+| `guess-game-backend` | Deployment + Service (ClusterIP) | Aplicação Flask. Inicia com 2 réplicas, escala até 5 via HPA. |
+| `guess-game-backend-hpa` | HorizontalPodAutoscaler | Escala o backend quando CPU média ultrapassa 70%. |
+| `guess-game-frontend` | Deployment + Service (NodePort) | NGINX servindo o React. Expõe a porta 30080 no host. |
+| `guess-game-backend-config` | ConfigMap | Variáveis de ambiente não-secretas do backend (DB_HOST, DB_TYPE, etc). |
+| `guess-game-db-secret` | Secret | Credenciais do PostgreSQL (usuário e senha). |
 
-## Instalação
+---
 
-1. Clone o repositório:
+## Pré-requisitos
 
-   ```bash
-   git clone https://github.com/fams/guess_game.git
-   cd guess-game
-   ```
+- [Docker](https://docs.docker.com/get-docker/)
+- [k3d](https://k3d.io/) (disponível na OVA do curso)
+- [kubectl](https://kubernetes.io/docs/tasks/tools/)
+- [Helm 3](https://helm.sh/docs/intro/install/)
+- Conta no [Docker Hub](https://hub.docker.com/)
 
-2. Crie um ambiente virtual e ative-o:
+---
 
-   ```bash
-   python3 -m venv venv
-   source venv/bin/activate  # Linux/Mac
-   venv\Scripts\activate  # Windows
-   ```
+## Passo 1 — Build e Push das Imagens para o Docker Hub
 
-3. Instale as dependências:
+> As imagens precisam estar no Docker Hub para que o k3d possa baixá-las.
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+```bash
+# Na raiz do guess_game (onde estão os Dockerfiles)
+cd guess_game
 
-4. Configure o banco de dados com as variáveis de ambiente no arquivo start-backend.sh
-    1. Para sqlite
+# Faça login no Docker Hub
+docker login
 
-        ```bash
-            export FLASK_APP="run.py"
-            export FLASK_DB_TYPE="sqlite"            # Use SQLITE
-            export FLASK_DB_PATH="caminho/db.sqlite" # caminho do banco
-        ```
+# Defina seu usuário
+export DOCKER_USER=SEU_USUARIO_DOCKERHUB
 
-    2. Para Postgres
+# Build e push do backend
+docker build -f Dockerfile.backend -t $DOCKER_USER/guess-game-backend:1.0.0 .
+docker push $DOCKER_USER/guess-game-backend:1.0.0
 
-        ```bash
-            export FLASK_APP="run.py"
-            export FLASK_DB_TYPE="postgres"       # Use postgres
-            export FLASK_DB_USER="postgres"       # Usuário do banco
-            export FLASK_DB_NAME="postgres"       # Nome do Banco
-            export FLASK_DB_PASSWORD="secretpass" # Senha do banco
-            export FLASK_DB_HOST="localhost"      # Hostname
-            export FLASK_DB_PORT="5432"           # Porta
-        ```
+# Build e push do frontend
+# O ARG BACKEND_SERVICE deve apontar para o Service do backend no k8s
+docker build -f Dockerfile.frontend \
+  --build-arg BACKEND_SERVICE=guess-game-backend:5000 \
+  -t $DOCKER_USER/guess-game-frontend:1.0.0 .
+docker push $DOCKER_USER/guess-game-frontend:1.0.0
+```
 
-    3. Para DynamoDB
+---
 
-        ```bash
-        export FLASK_APP="run.py"
-        export FLASK_DB_TYPE="dynamodb"       # Use postgres
-        export AWS_DEFAULT_REGION="us-east-1" # AWS region
-        export AWS_ACCESS_KEY_ID="FAKEACCESSKEY123456" 
-        export AWS_SECRET_ACCESS_KEY="FakeSecretAccessKey987654321"
-        export AWS_SESSION_TOKEN="FakeSessionTokenABCDEFGHIJKLMNOPQRSTUVXYZ1234567890"
-        ```
+## Passo 2 — Criar o Cluster k3d
 
-5. Execute o backend
+```bash
+# Cria o cluster com mapeamento de porta para o NodePort do frontend
+k3d cluster create guess-cluster \
+  --port "30080:30080@loadbalancer"
+```
 
-   ```bash
-   ./start-backend.sh &
-   ```
+Verifique:
+```bash
+kubectl get nodes
+```
 
-6. Cuidado! verifique se o seu linux está lendo o arquivo .sh com fim de linha do windows CRLF. Para verificar utilize o vim -b start-backend.sh
+---
 
-## Frontend
-No diretorio de frontend
+## Passo 3 — Instalar com Helm
 
-1. Instale o node com o nvm. Se não tiver o nvm instalado, siga o [tutorial](https://github.com/nvm-sh/nvm?tab=readme-ov-file#installing-and-updating)
+### 3a. Edite o values.yaml com seu usuário do Docker Hub
 
-    ```bash
-    nvm install 18.17.0
-    nvm use 18.17.0
-    # Habilite o yarn
-    corepack enable
-    ```
+No arquivo `helm/guess-game/values.yaml`, substitua `SEU_USUARIO_DOCKERHUB`:
 
-2. Instale as dependências do node com o npm:
+```yaml
+backend:
+  image:
+    repository: meu_usuario/guess-game-backend   # ← altere aqui
 
-    ```bash
-    npm install
-    ```
+frontend:
+  image:
+    repository: meu_usuario/guess-game-frontend  # ← altere aqui
+```
 
-3. Exporte a url onde está executando o backend e execute o backend.
+Ou passe os valores diretamente no comando de instalação (veja abaixo).
 
-   ```bash
-    export REACT_APP_BACKEND_URL=http://localhost:5000
-    yarn start
-   ```
+### 3b. Instalar o Chart
 
-## Como Jogar
+```bash
+helm install guess-game ./helm/guess-game \
+  --set backend.image.repository=$DOCKER_USER/guess-game-backend \
+  --set frontend.image.repository=$DOCKER_USER/guess-game-frontend
+```
 
-### 1. Criar um novo jogo
+### 3c. Acompanhar a inicialização
 
-Acesse a url do frontend http://localhost:3000
+```bash
+kubectl get pods -w
+```
 
-Digite uma frase secreta
+Aguarde todos os pods estarem `Running` e `1/1 Ready`.
 
-Envie
+---
 
-Salve o game-id
+## Passo 4 — Acessar o Jogo
 
+Abra o navegador em:
 
-### 2. Adivinhar a senha
+```
+http://localhost:30080
+```
 
-Acesse a url do frontend http://localhost:3000
+---
 
-Vá para o endponint breaker
+## Passo 5 — Verificar o HPA
 
-entre com o game_id que foi gerado pelo Creator
+```bash
+# Ver status do autoscaler
+kubectl get hpa
 
-Tente adivinhar
+# Monitorar em tempo real
+kubectl get hpa -w
 
-## Estrutura do Código
+# Ver detalhes
+kubectl describe hpa guess-game-backend-hpa
+```
 
-### Rotas:
+Saída esperada:
+```
+NAME                      REFERENCE                   TARGETS   MINPODS   MAXPODS   REPLICAS
+guess-game-backend-hpa    Deployment/guess-game-backend  10%/70%    2         5         2
+```
 
-- **`/create`**: Cria um novo jogo. Armazena a senha codificada em base64 e retorna um `game_id`.
-- **`/guess/<game_id>`**: Permite ao usuário adivinhar a senha. Compara a adivinhação com a senha armazenada e retorna o resultado.
+---
 
-### Classes Importantes:
+## Alternativa: Port-Forward (sem NodePort)
 
-- **`Guess`**: Classe responsável por gerenciar a lógica de comparação entre a senha e a tentativa do jogador.
-- **`WrongAttempt`**: Exceção personalizada que é levantada quando a tentativa está incorreta.
+Se preferir acessar via port-forward em vez de NodePort:
 
+```bash
+kubectl port-forward svc/guess-game-frontend 8080:80
+```
 
+Acesse em `http://localhost:8080`.
 
-## Melhorias Futuras
+---
 
-- Implementar autenticação de usuário para salvar e carregar jogos.
-- Adicionar limite de tentativas.
-- Melhorar a interface de feedback para as tentativas de adivinhação.
+## Como Atualizar Componentes
 
-## Licença
+A atualização de qualquer componente é feita apenas trocando a tag da imagem, sem alterar código:
 
-Este projeto está licenciado sob a [MIT License](LICENSE).
+### Atualizar o backend
 
+```bash
+# 1. Build e push da nova imagem com nova tag
+docker build -f Dockerfile.backend -t $DOCKER_USER/guess-game-backend:1.1.0 .
+docker push $DOCKER_USER/guess-game-backend:1.1.0
+
+# 2. Atualizar o chart via helm upgrade
+helm upgrade guess-game ./helm/guess-game \
+  --set backend.image.tag=1.1.0
+```
+
+### Atualizar o frontend
+
+```bash
+docker build -f Dockerfile.frontend \
+  --build-arg BACKEND_SERVICE=guess-game-backend:5000 \
+  -t $DOCKER_USER/guess-game-frontend:1.1.0 .
+docker push $DOCKER_USER/guess-game-frontend:1.1.0
+
+helm upgrade guess-game ./helm/guess-game \
+  --set frontend.image.tag=1.1.0
+```
+
+### Atualizar o PostgreSQL
+
+No `values.yaml`, troque a tag:
+```yaml
+postgres:
+  image:
+    tag: "17-alpine"   # ← nova versão
+```
+```bash
+helm upgrade guess-game ./helm/guess-game
+```
+
+---
+
+## Remover a Instalação
+
+```bash
+# Remove o chart (mantém o PVC com os dados)
+helm uninstall guess-game
+
+# Remove também o PVC (apaga os dados do banco)
+kubectl delete pvc guess-game-postgres-pvc
+
+# Destroi o cluster
+k3d cluster delete guess-cluster
+```
+
+---
+
+## Decisões de Design
+
+### NodePort em vez de Ingress Controller
+O enunciado aceita NodePort como forma de acesso ao frontend. O Service do frontend é do tipo `NodePort` na porta `30080`, mapeada para o host via `k3d cluster create --port "30080:30080@loadbalancer"`. Isso elimina a necessidade de instalar um ingress-controller como Traefik ou NGINX Ingress.
+
+### NGINX como proxy reverso dentro do container frontend
+O pod de frontend contém NGINX que, além de servir os arquivos estáticos do React, faz proxy de `/api/*` para o Service `guess-game-backend:5000` via DNS interno do Kubernetes (CoreDNS). O nome do Service é definido em build-time via `ARG BACKEND_SERVICE`.
+
+### Secret e ConfigMap separados
+As credenciais do banco (usuário e senha) ficam em um `Secret` Kubernetes. As demais variáveis de ambiente (DB_HOST, DB_TYPE, FLASK_APP) ficam em um `ConfigMap`. Essa separação segue boas práticas de segurança.
+
+### initContainer no backend
+O Deployment do backend usa um `initContainer` (busybox) que aguarda o PostgreSQL aceitar conexões antes de iniciar o Flask, evitando falhas de conexão na inicialização por race condition.
+
+### HPA com autoscaling/v2
+O HPA usa a API `autoscaling/v2` (disponível a partir do Kubernetes 1.23, padrão no k3d atual). Monitora CPU média dos pods de backend e escala entre 2 e 5 réplicas quando a utilização ultrapassa 70%. O k3s/k3d já inclui o metrics-server por padrão.
+
+### PVC com storageClass local-path
+O k3d/k3s usa o provisioner `local-path` como StorageClass padrão. O PVC do PostgreSQL usa esta classe para garantir compatibilidade sem configuração adicional.
+
+### Helm Chart parametrizado
+Todos os valores configuráveis (tags de imagem, credenciais, réplicas, recursos, portas) estão no `values.yaml`. Para atualizar qualquer componente basta trocar a tag e rodar `helm upgrade`.
